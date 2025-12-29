@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus Glicemia - Controle Profissional</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Babel para JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Import Map -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom": "https://esm.sh/react-dom@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "lucide-react": "https://esm.sh/lucide-react@0.469.0?external=react,react-dom",
+        "recharts": "https://esm.sh/recharts@2.15.0?external=react,react-dom"
+      }
+    }
+    </script>
+
+    <style>
+        /* Ajustes de scrollbar e impressão */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* 1. ESCONDER ÍCONES NATIVOS DO NAVEGADOR 
+           (Pois vamos usar ícones personalizados brancos)
+        */
+        input[type="date"]::-webkit-calendar-picker-indicator,
+        input[type="time"]::-webkit-calendar-picker-indicator {
+            display: none;
+            -webkit-appearance: none;
+        }
+
+        /* 2. CORRIGIR O BUG DO RELÓGIO "INVISÍVEL" NO MOBILE 
+           color-scheme: light -> Força o modal (popup) a ser Branco com letras Pretas (Legível)
+           color: white -> Mantém o texto dentro do input Branco (Design do App)
+        */
+        input[type="date"], input[type="time"] {
+            color-scheme: light; 
+            color: white !important;
+            background-color: #1e293b !important; /* slate-800 */
+            -webkit-text-fill-color: white !important;
+            opacity: 1 !important;
+        }
+        
+        @media print {
+            body * { visibility: hidden; }
+            #printable-report, #printable-report * { visibility: visible; }
+            #printable-report { position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 0; color: black; background: white; }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-200 selection:bg-blue-500 selection:text-white">
+    <div id="root"></div>
+
+    <!-- Script Principal -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useMemo, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        
+        import { 
+            PlusCircle, Trash2, Activity, Droplet, Download, Upload, ChevronLeft, ChevronRight, 
+            Info, X, User, Baby, HeartPulse, Users, AlertTriangle, CheckCircle, ThermometerSun, 
+            Edit2, Syringe, Utensils, Dumbbell, Pill, Zap, HelpCircle, Lock, Copy, Check, 
+            ShoppingCart, Printer, FileText, ShieldAlert, Settings, Filter, Wine, Stethoscope, 
+            Moon, Flower2, Pizza, Candy, Apple, Thermometer, Frown, ShieldCheck, Star, Eye,
+            Calendar, Clock 
+        } from 'lucide-react';
+
+        import { 
+            LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
+            ReferenceArea, ReferenceLine 
+        } from 'recharts';
+
+        // --- CONFIGURAÇÃO ---
+        const WHATSAPP_NUMBER = "558899361992"; 
+        const APP_SECRET = "NEXUS-PRO-2025"; 
+        const TRIAL_DAYS = 1; 
+
+        // --- SISTEMA DE LICENÇA ---
+        const generateDeviceId = () => {
+            let id = localStorage.getItem('nexus_device_id');
+            if (!id) {
+                const part1 = Math.random().toString(36).substring(2, 6).toUpperCase();
+                const part2 = Math.random().toString(36).substring(2, 6).toUpperCase();
+                id = `${part1}-${part2}`;
+                localStorage.setItem('nexus_device_id', id);
+            }
+            return id;
+        };
+
+        const generateLicenseKey = (deviceId) => {
+            try {
+                const raw = btoa(deviceId + APP_SECRET);
+                return (raw.substring(0, 4) + '-' + raw.substring(4, 8)).toUpperCase();
+            } catch (e) { return "ERROR"; }
+        };
+
+        // --- BASE DE CONHECIMENTO ---
+        const ANALISE_CLINICA = {
+            hipo: {
+                titulo: "Hipoglicemia (Baixo)",
+                cor: "text-red-400",
+                bg: "bg-red-900/20",
+                border: "border-red-900/50",
+                icon: AlertTriangle,
+                sintomas: "Tremores, suor frio, tontura, palidez, fome.",
+                conduta: [
+                    "⚠️ EMERGÊNCIA: Se inconsciente, chame o SAMU (192).",
+                    "REGRA DOS 15 (Consciente):",
+                    "1. Ingira 15g de carboidrato rápido (1 colher de açúcar com água ou 150ml de suco).",
+                    "2. Aguarde 15 min em repouso.",
+                    "3. Meça novamente."
+                ]
+            },
+            hiper: {
+                titulo: "Hiperglicemia (Alto)",
+                cor: "text-yellow-400",
+                bg: "bg-yellow-900/20",
+                border: "border-yellow-900/50",
+                icon: ThermometerSun,
+                sintomas: "Sede excessiva, muita vontade de urinar, boca seca.",
+                conduta: [
+                    "1. Hidrate-se com água.",
+                    "2. Se > 250 mg/dL, verifique cetonas (DM1). Evite exercícios se positivo.",
+                    "3. Verifique se esqueceu a medicação.",
+                    "4. Meça novamente em 2h."
+                ]
+            },
+            normal: {
+                titulo: "No Alvo",
+                cor: "text-emerald-400",
+                bg: "bg-emerald-900/20",
+                border: "border-emerald-900/50",
+                icon: CheckCircle,
+                sintomas: "Assintomático.",
+                conduta: [
+                    "Parabéns! Mantenha a rotina saudável.",
+                    "Continue monitorando conforme orientação médica."
+                ]
+            }
+        };
+
+        const InfoTooltip = ({ text }) => (
+            <div className="group relative inline-block ml-1 z-40">
+                <HelpCircle size={14} className="text-slate-400 opacity-80 hover:opacity-100 hover:text-white cursor-help transition-colors" />
+                <div className="invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-4 bg-slate-800 text-slate-200 text-xs rounded-xl shadow-xl border border-slate-700 leading-relaxed text-left pointer-events-none backdrop-blur-sm z-50">
+                    {text}
+                    <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-[1px] border-4 border-transparent border-t-slate-800"></div>
+                </div>
+            </div>
+        );
+
+        // --- COMPONENTE PRINCIPAL ---
+        const App = () => {
+            // --- Estados ---
+            const [isActivated, setIsActivated] = useState(false);
+            const [isTrialExpired, setIsTrialExpired] = useState(false);
+            const [viewOnly, setViewOnly] = useState(false);
+            const [trialDaysLeft, setTrialDaysLeft] = useState(0);
+            const [deviceId, setDeviceId] = useState('');
+            const [inputLicense, setInputLicense] = useState('');
+            const [activationError, setActivationError] = useState('');
+
+            const [registros, setRegistros] = useState([]);
+            const [valor, setValor] = useState('');
+            const [momento, setMomento] = useState('jejum');
+            const [dataHora, setDataHora] = useState('');
+            const [observacao, setObservacao] = useState('');
+            const [tags, setTags] = useState([]); 
+            const [editingId, setEditingId] = useState(null);
+            
+            const [filtroPeriodo, setFiltroPeriodo] = useState('7dias'); 
+            const [dataReferencia, setDataReferencia] = useState(new Date());
+            
+            const [reportConfig, setReportConfig] = useState({
+                type: 'monthly',
+                date: new Date().toISOString().slice(0, 10),
+                month: new Date().toISOString().slice(0, 7),
+                year: new Date().getFullYear().toString()
+            });
+
+            const [showForm, setShowForm] = useState(false);
+            const [showTabela, setShowTabela] = useState(false);
+            const [showReport, setShowReport] = useState(false);
+            const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+            const [showPrivacy, setShowPrivacy] = useState(false);
+            
+            const [tabTabela, setTabTabela] = useState('adultos');
+            const [registroSelecionado, setRegistroSelecionado] = useState(null);
+
+            const fileInputRef = useRef(null);
+            const settingsMenuRef = useRef(null);
+
+            // --- Inicialização ---
+            useEffect(() => {
+                const id = generateDeviceId();
+                setDeviceId(id);
+
+                let installDate = localStorage.getItem('nexus_install_date');
+                if (!installDate) {
+                    installDate = Date.now();
+                    localStorage.setItem('nexus_install_date', installDate);
+                }
+                
+                const daysSinceInstall = (Date.now() - parseInt(installDate)) / (1000 * 60 * 60 * 24);
+                const remaining = Math.ceil(TRIAL_DAYS - daysSinceInstall);
+                setTrialDaysLeft(remaining);
+
+                const savedLicense = localStorage.getItem('nexus_license_key');
+                const expectedLicense = generateLicenseKey(id);
+
+                if (savedLicense === expectedLicense) {
+                    setIsActivated(true);
+                    setIsTrialExpired(false);
+                } else {
+                    if (remaining <= 0) setIsTrialExpired(true);
+                }
+
+                const dadosSalvos = localStorage.getItem('gluco_dados');
+                if (dadosSalvos) setRegistros(JSON.parse(dadosSalvos));
+                
+                const now = new Date();
+                now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+                setDataHora(now.toISOString().slice(0, 16));
+
+                const handleClickOutside = (event) => {
+                    if (settingsMenuRef.current && !settingsMenuRef.current.contains(event.target)) {
+                        setShowSettingsMenu(false);
+                    }
+                };
+                document.addEventListener("mousedown", handleClickOutside);
+                return () => document.removeEventListener("mousedown", handleClickOutside);
+
+            }, []);
+
+            useEffect(() => {
+                localStorage.setItem('gluco_dados', JSON.stringify(registros));
+            }, [registros]);
+
+            const handleActivation = (e) => {
+                e.preventDefault();
+                const expectedLicense = generateLicenseKey(deviceId);
+                if (inputLicense.trim().toUpperCase() === expectedLicense) {
+                    localStorage.setItem('nexus_license_key', expectedLicense);
+                    setIsActivated(true);
+                    setIsTrialExpired(false);
+                    setViewOnly(false);
+                    alert("Nexus ativado com sucesso!");
+                } else {
+                    setActivationError("Chave inválida.");
+                }
+            };
+
+            const copyDeviceId = () => {
+                const textArea = document.createElement("textarea");
+                textArea.value = deviceId;
+                textArea.style.position = "fixed"; 
+                textArea.style.left = "-9999px";
+                document.body.appendChild(textArea);
+                textArea.focus();
+                textArea.select();
+                try {
+                    document.execCommand('copy');
+                    alert("ID copiado!");
+                } catch (err) {
+                    prompt("Copie o ID manualmente:", deviceId);
+                }
+                document.body.removeChild(textArea);
+            };
+
+            const salvarRegistro = (e) => {
+                e.preventDefault();
+                if (!valor || !dataHora) return;
+                const dadosCompletos = { valor: parseInt(valor), momento, data: dataHora, observacao, tags: tags || [] };
+
+                if (editingId) {
+                    const novos = registros.map(reg => reg.id === editingId ? { ...reg, ...dadosCompletos } : reg);
+                    setRegistros(novos.sort((a, b) => new Date(b.data) - new Date(a.data)));
+                    setEditingId(null);
+                } else {
+                    const novo = { id: Date.now().toString(), ...dadosCompletos };
+                    const novos = [...registros, novo].sort((a, b) => new Date(b.data) - new Date(a.data));
+                    setRegistros(novos);
+                    if (novo.valor < 70 || novo.valor > 250) setRegistroSelecionado(novo);
+                }
+                limparFormulario();
+                setShowForm(false);
+            };
+
+            const limparFormulario = () => {
+                setValor(''); setObservacao(''); setTags([]);
+                const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+                setDataHora(now.toISOString().slice(0, 16));
+            };
+
+            const preparEdicao = (reg) => {
+                if (isTrialExpired && !isActivated) {
+                    alert("🔒 Edição bloqueada.\n\nSeu período de teste expirou. Ative o Nexus para editar registros.");
+                    return;
+                }
+                setValor(reg.valor); setMomento(reg.momento); setDataHora(reg.data);
+                setObservacao(reg.observacao || ''); setTags(reg.tags || []);
+                setEditingId(reg.id); setShowForm(true);
+            };
+
+            const deletarRegistro = (id) => {
+                if (isTrialExpired && !isActivated) {
+                    alert("🔒 Ação bloqueada.\n\nSeu período de teste expirou. Ative o Nexus para gerenciar registros.");
+                    return;
+                }
+                if(window.confirm('Apagar registro?')) {
+                    setRegistros(registros.filter(r => r.id !== id));
+                    if (registroSelecionado?.id === id) setRegistroSelecionado(null);
+                }
+            };
+
+            const toggleTag = (tag) => {
+                if (tags.includes(tag)) setTags(tags.filter(t => t !== tag));
+                else setTags([...tags, tag]);
+            };
+
+            const handleExportarBackup = () => {
+                if (!isActivated) {
+                    alert("🔒 Recurso Premium\n\nO Backup de dados é exclusivo da versão Premium.\n\nProteja seus dados ativando sua licença.");
+                    return;
+                }
+
+                if(registros.length === 0) { alert("Sem dados."); return; }
+                if(!window.confirm('Deseja baixar uma cópia de segurança (Backup) dos seus dados?')) return;
+                try {
+                    const backupData = {
+                        version: 1,
+                        license: localStorage.getItem('nexus_license_key') || "",
+                        timestamp: new Date().toISOString(),
+                        data: registros
+                    };
+
+                    const dataStr = JSON.stringify(backupData, null, 2);
+                    const blob = new Blob([dataStr], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `nexus_backup_${new Date().toISOString().slice(0,10)}.json`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url); 
+                    setShowSettingsMenu(false);
+                } catch (err) { alert("Erro ao exportar."); }
+            };
+
+            const handleImportarBackup = (event) => {
+                if (!isActivated) {
+                    alert("🔒 Recurso Premium\n\nRestaurar backup é exclusivo da versão Premium.");
+                    event.target.value = null; 
+                    return;
+                }
+
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const rawContent = JSON.parse(e.target.result);
+                        let dadosParaImportar = [];
+                        if (Array.isArray(rawContent)) {
+                            dadosParaImportar = rawContent;
+                        } else if (rawContent.data && Array.isArray(rawContent.data)) {
+                            dadosParaImportar = rawContent.data;
+                        } else {
+                            throw new Error("Formato inválido");
+                        }
+
+                        if(window.confirm(`Restaurar ${dadosParaImportar.length} registros?`)) {
+                            setRegistros(dadosParaImportar);
+                            alert("Backup restaurado com sucesso!");
+                            setShowSettingsMenu(false);
+                        }
+                    } catch (error) { alert("Arquivo inválido."); }
+                };
+                reader.readAsText(file);
+                event.target.value = null; 
+            };
+
+            const handleOpenReport = () => {
+                if (!isActivated) {
+                    alert("🔒 Recurso Premium\n\nO Relatório Médico PDF é exclusivo da versão Premium.\n\nAdquira sua licença para desbloquear.");
+                    return;
+                }
+                setShowReport(true);
+                setShowSettingsMenu(false);
+            };
+            
+            const triggerImport = () => {
+                if (!isActivated) {
+                    alert("🔒 Recurso Premium\n\nA Restauração de dados é exclusiva da versão Premium.\n\nAtive sua licença para recuperar seus registros.");
+                    return;
+                }
+                fileInputRef.current.click();
+                setShowSettingsMenu(false);
+            };
+
+            const handleOpenMetas = () => {
+                setShowTabela(true);
+                setShowSettingsMenu(false);
+            }
+
+            const handleOpenPrivacy = () => {
+                setShowPrivacy(true);
+                setShowSettingsMenu(false);
+            }
+
+            const mudarMes = (d) => { const n = new Date(dataReferencia); n.setMonth(n.getMonth() + d); setDataReferencia(n); };
+            const nomeMesAtual = useMemo(() => dataReferencia.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }), [dataReferencia]);
+            
+            const getStatusGlicemia = (v, m) => {
+                if (v < 70) return 'hipo';
+                if (['jejum', 'pre-almoco', 'pre-jantar', 'madrugada'].includes(m)) return v <= 130 ? 'normal' : 'hiper';
+                return v <= 180 ? 'normal' : 'hiper';
+            };
+            const getCorGlicemia = (v, m) => getStatusGlicemia(v, m) === 'hipo' ? '#ef4444' : getStatusGlicemia(v, m) === 'normal' ? '#10b981' : '#f59e0b';
+
+            const dadosFiltrados = useMemo(() => {
+                let d = [...registros];
+                const agora = new Date();
+                if (filtroPeriodo === 'dia') d = d.filter(r => new Date(r.data).toDateString() === agora.toDateString());
+                else if (filtroPeriodo === '7dias') { const l = new Date(); l.setDate(l.getDate() - 7); d = d.filter(r => new Date(r.data) >= l); }
+                else if (filtroPeriodo === 'mes') d = d.filter(r => { const x = new Date(r.data); return x.getMonth() === dataReferencia.getMonth() && x.getFullYear() === dataReferencia.getFullYear(); });
+                return d;
+            }, [registros, filtroPeriodo, dataReferencia]);
+
+            const dadosRelatorio = useMemo(() => {
+                let d = [...registros];
+                if (reportConfig.type === 'daily') {
+                    const targetDate = new Date(reportConfig.date + 'T00:00:00');
+                    d = d.filter(r => new Date(r.data).toDateString() === targetDate.toDateString());
+                } 
+                else if (reportConfig.type === 'weekly') {
+                    const selected = new Date(reportConfig.date + 'T00:00:00');
+                    const start = new Date(selected);
+                    start.setDate(selected.getDate() - selected.getDay());
+                    const end = new Date(start);
+                    end.setDate(start.getDate() + 6);
+                    start.setHours(0,0,0,0);
+                    end.setHours(23,59,59,999);
+                    d = d.filter(r => { const rd = new Date(r.data); return rd >= start && rd <= end; });
+                }
+                else if (reportConfig.type === 'monthly') {
+                    d = d.filter(r => r.data.startsWith(reportConfig.month));
+                }
+                else if (reportConfig.type === 'yearly') {
+                    d = d.filter(r => r.data.startsWith(reportConfig.year));
+                }
+                return d.sort((a,b) => new Date(a.data) - new Date(b.data));
+            }, [registros, reportConfig]);
+
+            const calcularEstatisticas = (dados) => {
+                if (dados.length === 0) return { media: 0, a1c: 0, total: 0, dp: 0, tir: { hipo: 0, normal: 0, hiper: 0 } };
+                const totalVal = dados.reduce((acc, curr) => acc + curr.valor, 0);
+                const media = totalVal / dados.length;
+                const variance = dados.reduce((acc, curr) => acc + Math.pow(curr.valor - media, 2), 0) / dados.length;
+                const dp = Math.sqrt(variance);
+                let [cH, cN, cHi] = [0, 0, 0];
+                dados.forEach(d => { const s = getStatusGlicemia(d.valor, d.momento); if(s==='hipo') cH++; else if(s==='normal') cN++; else cHi++; });
+                return {
+                    media: Math.round(media), a1c: ((media + 46.7) / 28.7).toFixed(1), total: dados.length, dp: Math.round(Math.sqrt(variance)),
+                    tir: { hipo: Math.round((cH/dados.length)*100), normal: Math.round((cN/dados.length)*100), hiper: Math.round((cHi/dados.length)*100) }
+                };
+            };
+
+            const estatisticasDashboard = useMemo(() => calcularEstatisticas(dadosFiltrados), [dadosFiltrados]);
+            const estatisticasRelatorio = useMemo(() => calcularEstatisticas(dadosRelatorio), [dadosRelatorio]);
+
+            const dadosGrafico = useMemo(() => [...dadosFiltrados].reverse().map(r => ({ ...r, horaFormatada: new Date(r.data).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), dataFormatada: new Date(r.data).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) })), [dadosFiltrados]);
+
+            const TagIcon = ({ tag, size = 16 }) => {
+                const icons = { 
+                    insulin: Syringe, meds: Pill, carb: Utensils, fat: Pizza, healthy: Apple, 
+                    exercise: Dumbbell, stress: Zap, alcohol: Wine, fever: Thermometer, 
+                    stomach: Frown, sleep: Moon, cycle: Flower2       
+                };
+                const colors = {
+                    insulin: 'text-blue-400', meds: 'text-emerald-400', carb: 'text-orange-400',
+                    fat: 'text-yellow-400', healthy: 'text-green-400', exercise: 'text-purple-400',
+                    stress: 'text-red-400', alcohol: 'text-pink-400', fever: 'text-red-500',
+                    stomach: 'text-indigo-400', sleep: 'text-sky-400', cycle: 'text-pink-300'
+                };
+                const Icon = icons[tag] || Info; 
+                return <Icon size={size} className={colors[tag] || 'text-slate-300'} />;
+            };
+
+            const TabelaItem = ({ titulo, sub, meta, corMeta }) => (
+                <div className="flex items-center p-3 border-b border-slate-700 last:border-0">
+                    <div className="flex-1">
+                        <span className="block text-sm font-medium text-slate-200">{titulo}</span>
+                        {sub && <span className="text-xs text-slate-300">{sub}</span>}
+                    </div>
+                    <span className={`font-bold ${corMeta} bg-opacity-20 px-2 py-1 rounded text-sm whitespace-nowrap border border-white/5`}>{meta}</span>
+                </div>
+            );
+
+            // --- RENDERIZAÇÃO ---
+            if (!isActivated && isTrialExpired && !viewOnly) {
+                return (
+                    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6 font-sans">
+                        <div className="bg-slate-900 w-full max-w-sm rounded-3xl p-8 shadow-2xl border border-slate-800">
+                        <div className="flex flex-col items-center mb-6">
+                            <div className="bg-red-900/30 p-4 rounded-full mb-4 inline-flex border border-red-900/50"><Lock size={40} className="text-red-500" /></div>
+                            <h1 className="text-2xl font-bold text-white">Período Expirado</h1>
+                            <p className="text-slate-300 text-sm mt-2 text-center">Seu teste gratuito de 24h acabou.</p>
+                        </div>
+                        <div className="space-y-4 mb-8">
+                            <h3 className="font-bold text-slate-300 text-sm uppercase tracking-wide border-b border-slate-800 pb-2">Vantagens Premium (Vitalício)</h3>
+                            <ul className="space-y-3">
+                                <li className="flex items-start gap-2 text-sm text-slate-300"><CheckCircle size={16} className="text-emerald-500 shrink-0 mt-0.5"/> <span>Relatórios PDF completos.</span></li>
+                                <li className="flex items-start gap-2 text-sm text-slate-300"><CheckCircle size={16} className="text-emerald-500 shrink-0 mt-0.5"/> <span>Registros ilimitados vitalícios.</span></li>
+                                <li className="flex items-start gap-2 text-sm text-slate-300"><CheckCircle size={16} className="text-emerald-500 shrink-0 mt-0.5"/> <span>Backup e restauração de dados.</span></li>
+                                <li className="flex items-start gap-2 text-sm text-slate-300"><CheckCircle size={16} className="text-emerald-500 shrink-0 mt-0.5"/> <span>Análises clínicas inteligentes.</span></li>
+                            </ul>
+                        </div>
+                        <div className="space-y-3 mb-6">
+                            <div className="bg-slate-800 p-3 rounded-xl border border-slate-700">
+                                <div className="flex justify-between items-center mb-1">
+                                    <span className="text-xs text-slate-300 uppercase font-bold">Seu ID</span>
+                                    <button onClick={copyDeviceId} className="text-blue-400 text-xs font-bold flex items-center gap-1 hover:text-blue-300"><Copy size={12}/> COPIAR</button>
+                                </div>
+                                <div className="font-mono font-bold text-blue-400 text-lg text-center tracking-widest">{deviceId}</div>
+                            </div>
+                            <div>
+                                <input type="text" placeholder="INSERIR CHAVE DE ATIVAÇÃO" className="w-full p-3 border-2 border-slate-700 bg-slate-950 text-white focus:border-blue-500 rounded-xl text-center font-mono uppercase outline-none text-sm transition" value={inputLicense} onChange={(e) => { setInputLicense(e.target.value); setActivationError(''); }} />
+                                {activationError && <p className="text-red-400 text-xs mt-1 text-center font-bold">{activationError}</p>}
+                            </div>
+                            <button onClick={handleActivation} className="w-full bg-blue-600 text-white font-bold py-3 rounded-xl shadow hover:bg-blue-700 active:scale-95 transition">ATIVAR AGORA</button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <a href={`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(`Olá! Quero comprar a licença vitalícia do Nexus.\nID: *${deviceId}*`)}`} target="_blank" rel="noopener noreferrer" className="bg-emerald-600 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 hover:bg-emerald-700 transition text-xs shadow"><ShoppingCart size={16} /> COMPRAR R$ 59,99</a>
+                            <button onClick={() => setViewOnly(true)} className="bg-slate-800 text-slate-300 font-bold py-3 rounded-xl flex items-center justify-center gap-2 hover:bg-slate-700 transition text-xs border border-slate-700"><Eye size={16} /> VER DADOS</button>
+                        </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (showReport) {
+                return (
+                    <div className="fixed inset-0 z-[100] bg-slate-900 overflow-auto font-sans">
+                        <div className="no-print sticky top-0 bg-slate-900 border-b border-slate-800 text-white p-4 shadow-lg">
+                            <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+                                <div className="flex items-center gap-2"><FileText size={20} className="text-blue-400"/><h2 className="font-bold text-lg">Relatório PDF</h2></div>
+                                <div className="flex flex-wrap items-center gap-2 bg-slate-800 p-2 rounded-lg border border-slate-700">
+                                    <div className="flex items-center gap-1 text-slate-300 text-xs px-2"><Filter size={14}/><span>Filtro:</span></div>
+                                    <select className="bg-slate-700 text-white text-sm rounded px-2 py-1 outline-none border border-slate-600" value={reportConfig.type} onChange={(e) => setReportConfig({...reportConfig, type: e.target.value})}>
+                                        <option value="daily">Diário</option><option value="weekly">Semanal</option><option value="monthly">Mensal</option><option value="yearly">Anual</option>
+                                    </select>
+                                    {reportConfig.type === 'daily' && <input type="date" className="bg-slate-200 text-slate-900 text-sm rounded px-2 py-1 outline-none" value={reportConfig.date} onChange={(e) => setReportConfig({...reportConfig, date: e.target.value})} />}
+                                    {reportConfig.type === 'weekly' && <input type="date" className="bg-slate-200 text-slate-900 text-sm rounded px-2 py-1 outline-none" value={reportConfig.date} onChange={(e) => setReportConfig({...reportConfig, date: e.target.value})} title="Selecione um dia da semana" />}
+                                    {reportConfig.type === 'monthly' && <input type="month" className="bg-slate-200 text-slate-900 text-sm rounded px-2 py-1 outline-none" value={reportConfig.month} onChange={(e) => setReportConfig({...reportConfig, month: e.target.value})} />}
+                                    {reportConfig.type === 'yearly' && <select className="bg-slate-200 text-slate-900 text-sm rounded px-2 py-1 outline-none" value={reportConfig.year} onChange={(e) => setReportConfig({...reportConfig, year: e.target.value})}>{[2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}</select>}
+                                </div>
+                                <div className="flex gap-3">
+                                    <p className="text-xs text-slate-300 self-center hidden md:block">Dica: Na janela de impressão, escolha "Salvar como PDF"</p>
+                                    <button onClick={() => setShowReport(false)} className="px-4 py-2 text-sm text-slate-300 hover:text-white">Fechar</button>
+                                    <button onClick={() => window.print()} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-bold flex items-center gap-2 shadow-md hover:shadow-lg transition text-white"><Printer size={16}/> Imprimir / Baixar PDF</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="printable-report" className="max-w-[210mm] mx-auto bg-white p-8 min-h-screen text-slate-900">
+                            <div className="border-b-2 border-blue-900 pb-4 mb-6 flex justify-between items-end">
+                                <div><h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2"><Droplet className="fill-blue-900 text-blue-900"/> NEXUS</h1><p className="text-slate-500 text-sm mt-1">Relatório Clínico de Glicemia</p></div>
+                                <div className="text-right"><p className="text-sm text-slate-600">Período: <span className="font-bold uppercase">{reportConfig.type === 'daily' ? reportConfig.date : reportConfig.type === 'monthly' ? reportConfig.month : reportConfig.type === 'yearly' ? reportConfig.year : 'Semanal'}</span></p><p className="text-xs text-slate-400">Emissão: {new Date().toLocaleDateString()} {new Date().toLocaleTimeString()}</p></div>
+                            </div>
+                            {dadosRelatorio.length === 0 ? <div className="text-center py-20 text-slate-400 border-2 border-dashed border-slate-200 rounded-xl"><Info size={40} className="mx-auto mb-2 opacity-20"/><p>Nenhum registro encontrado.</p></div> : (
+                                <>
+                                    <div className="grid grid-cols-4 gap-4 mb-8 text-center">
+                                        {[{ l: 'Média Glicêmica', v: `${estatisticasRelatorio.media} mg/dL` }, { l: 'HbA1c Estimada', v: `${estatisticasRelatorio.a1c}%` }, { l: 'Variabilidade (DP)', v: estatisticasRelatorio.dp }, { l: 'Total Medições', v: estatisticasRelatorio.total }].map((i, idx) => (
+                                            <div key={idx} className="p-3 bg-slate-5 rounded border border-slate-200"><span className="text-xs text-slate-500 uppercase block mb-1">{i.l}</span><span className="text-xl font-bold text-slate-800">{i.v}</span></div>
+                                        ))}
+                                    </div>
+                                    <table className="w-full text-left border-collapse text-sm">
+                                        <thead><tr className="border-b-2 border-slate-800"><th className="py-2">Data/Hora</th><th className="py-2">Momento</th><th className="py-2 text-right">Valor</th><th className="py-2 pl-4">Status</th><th className="py-2">Obs/Contexto</th></tr></thead>
+                                        <tbody>
+                                            {dadosRelatorio.map((reg) => {
+                                                const st = getStatusGlicemia(reg.valor, reg.momento);
+                                                return (
+                                                    <tr key={reg.id} className="border-b border-slate-200 text-slate-700">
+                                                        <td className="py-2">{new Date(reg.data).toLocaleDateString()} <span className="text-xs text-slate-400">{new Date(reg.data).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span></td>
+                                                        <td className="py-2 capitalize">{reg.momento.replace('-', ' ')}</td>
+                                                        <td className="py-2 text-right font-bold pr-2">{reg.valor}</td>
+                                                        <td className="py-2 pl-4"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${st==='hipo'?'bg-red-100 text-red-800':st==='hiper'?'bg-yellow-100 text-yellow-800':'bg-emerald-100 text-emerald-800'}`}>{st.toUpperCase()}</span></td>
+                                                        <td className="py-2 text-slate-500 text-xs">
+                                                            {reg.observacao}
+                                                            {reg.tags?.length > 0 && <div className="flex gap-1 mt-0.5">{reg.tags.map(t=><span key={t} className="bg-slate-100 border border-slate-300 px-1 rounded uppercase">{t}</span>)}</div>}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </>
+                            )}
+                            <div className="mt-12 pt-4 border-t border-slate-300 text-center text-xs text-slate-400"><p>Relatório gerado automaticamente pelo aplicativo Nexus - Controle da Glicemia.</p><p>© 2025 Maria Jaqueline da Silva Pereira - CNPJ: 62.323.279/0001-00</p></div>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (showPrivacy) {
+                return (
+                    <div className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
+                        <div className="bg-slate-900 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col border border-slate-800">
+                            <div className="bg-emerald-900/50 p-6 text-white text-center relative border-b border-emerald-800">
+                                <button onClick={() => setShowPrivacy(false)} className="absolute top-4 right-4 text-white/70 hover:text-white bg-white/10 rounded-full p-1"><X size={20} /></button>
+                                <ShieldCheck size={48} className="mx-auto mb-3 text-emerald-400" />
+                                <h3 className="text-xl font-bold">Privacidade e Segurança</h3>
+                                <p className="text-emerald-200 text-sm">LGPD Compliance</p>
+                            </div>
+                            <div className="p-6 overflow-y-auto space-y-6 bg-slate-950 flex-1">
+                                <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 shadow-sm">
+                                    <h4 className="text-slate-200 font-bold mb-2 flex items-center gap-2"><Lock size={18} className="text-emerald-400"/> Dados 100% Locais</h4>
+                                    <p className="text-sm text-slate-300 leading-relaxed">O Nexus utiliza armazenamento local (Local Storage). Seus dados médicos ficam salvos <strong>apenas no seu dispositivo</strong> e não são enviados para nenhum servidor externo.</p>
+                                </div>
+                                <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 shadow-sm">
+                                    <h4 className="text-slate-200 font-bold mb-2 flex items-center gap-2"><User size={18} className="text-blue-400"/> Você no Controle</h4>
+                                    <p className="text-sm text-slate-300 leading-relaxed">Você é o único dono das suas informações. O app oferece ferramentas para exportar (backup) ou apagar seus registros a qualquer momento.</p>
+                                </div>
+                                <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 shadow-sm">
+                                    <h4 className="text-slate-200 font-bold mb-2 flex items-center gap-2"><ShieldCheck size={18} className="text-purple-400"/> Lei Geral de Proteção de Dados</h4>
+                                    <p className="text-sm text-slate-300 leading-relaxed">O Nexus atua como uma 'caderneta digital' offline, isenta de coleta de dados pessoais para fins comerciais, garantindo total conformidade com a LGPD.</p>
+                                </div>
+                                <button onClick={() => setShowPrivacy(false)} className="w-full py-3 bg-emerald-700 text-white rounded-xl font-semibold shadow-md hover:bg-emerald-600 transition">Entendi, estou seguro.</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen bg-slate-950 text-slate-200 font-sans pb-24">
+                {(!isActivated && isTrialExpired) && (
+                    <div className="bg-red-900/90 text-white text-xs font-bold text-center py-3 px-4 sticky top-0 z-[60] shadow-md flex justify-between items-center backdrop-blur-md border-b border-red-800">
+                        <span className="flex items-center gap-2"><Lock size={14}/> MODO LEITURA (Expirado)</span>
+                        <button onClick={() => setViewOnly(false)} className="bg-white text-red-900 px-3 py-1 rounded-full text-[10px] font-bold hover:bg-red-50 uppercase shadow-sm">
+                            Desbloquear
+                        </button>
+                    </div>
+                )}
+                {!isActivated && !isTrialExpired && (
+                    <div className="bg-orange-600 text-white text-xs font-bold text-center py-2 px-4 sticky top-0 z-50 shadow-md flex justify-between"><span>TESTE GRÁTIS: {trialDaysLeft} dia(s) restante(s).</span><button onClick={() => setIsTrialExpired(true)} className="underline hover:text-orange-100">Ativar agora</button></div>
+                )}
+
+                {/* --- HEADER SEPARADO DO CORPO --- */}
+                <div className="relative">
+                    {/* Camada 1: Fundo Azul (Z-0) - Fica atrás do cartão branco */}
+                    <div className="absolute inset-0 bg-blue-950 rounded-b-3xl shadow-lg border-b border-blue-900 z-0"></div>
+
+                    {/* Camada 2: Conteúdo do Cabeçalho (Z-50) - Fica na frente de tudo (inclusive do cartão branco), garantindo que o menu funcione */}
+                    <div className="relative z-50 p-6 pb-12 w-full max-w-2xl mx-auto">
+                        <div className="absolute top-6 right-6 z-50" ref={settingsMenuRef}>
+                            <button onClick={() => setShowSettingsMenu(!showSettingsMenu)} className="p-2 bg-slate-800/50 backdrop-blur-md rounded-full text-slate-200 hover:bg-slate-700 border border-slate-700 transition-colors relative shadow-lg">
+                                <Settings size={22} />
+                                {!isActivated && <span className="absolute top-0 right-0 w-3 h-3 bg-red-500 rounded-full border-2 border-blue-950 animate-pulse"></span>}
+                            </button>
+                            {showSettingsMenu && (
+                                <>
+                                    {/* Backdrop escuro (Apenas Celular) */}
+                                    <div className="fixed inset-0 bg-black/80 z-[60] sm:hidden backdrop-blur-sm" onClick={() => setShowSettingsMenu(false)}></div>
+
+                                    {/* Menu Responsivo */}
+                                    <div className={`
+                                        bg-slate-900 rounded-2xl shadow-2xl border border-slate-700 
+                                        /* Adicionado overflow-y-auto e max-h para permitir rolagem se a lista for grande */
+                                        overflow-y-auto max-h-[85vh]
+                                        animate-in fade-in zoom-in-95 duration-200 ring-1 ring-white/10
+                                        
+                                        /* Estilos Mobile */
+                                        fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-sm z-[70]
+                                        
+                                        /* Estilos Desktop */
+                                        sm:absolute sm:top-14 sm:left-auto sm:right-0 sm:translate-x-0 sm:translate-y-0 sm:w-72 sm:z-50
+                                    `}>
+                                        <div className="p-4 bg-slate-950 border-b border-slate-800 flex justify-between items-center sticky top-0 z-10">
+                                            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Menu de Opções</p>
+                                            <button onClick={() => setShowSettingsMenu(false)} className="text-slate-500 hover:text-white p-1 bg-slate-800 rounded-full"><X size={16}/></button>
+                                        </div>
+                                        <div className="flex flex-col py-2">
+                                            <button onClick={handleOpenReport} className={`flex items-center gap-4 px-5 py-3.5 text-sm transition text-left group ${!isActivated ? 'opacity-70 hover:opacity-100' : 'hover:bg-slate-800'}`}>
+                                                <div className={`p-2 rounded-lg ${!isActivated ? 'bg-slate-800 text-slate-500' : 'bg-blue-900/30 text-blue-400 group-hover:bg-blue-900/50 group-hover:scale-110 transition'}`}>
+                                                    <FileText size={18} />
+                                                </div>
+                                                <div className="flex flex-col">
+                                                    <span className={`font-semibold ${!isActivated ? 'text-slate-400' : 'text-slate-200'}`}>Relatório PDF</span>
+                                                    <span className="text-[10px] text-slate-500 font-medium">{!isActivated ? 'Bloqueado (Premium)' : 'Gerar documento'}</span>
+                                                </div>
+                                                {!isActivated && <Lock size={14} className="ml-auto text-orange-500"/>}
+                                            </button>
+                                            
+                                            <button onClick={handleExportarBackup} className={`flex items-center gap-4 px-5 py-3.5 text-sm transition text-left group ${!isActivated ? 'opacity-70 hover:opacity-100' : 'hover:bg-slate-800'}`}>
+                                                <div className={`p-2 rounded-lg ${!isActivated ? 'bg-slate-800 text-slate-500' : 'bg-emerald-900/30 text-emerald-400 group-hover:bg-emerald-900/50 group-hover:scale-110 transition'}`}>
+                                                    <Download size={18} />
+                                                </div>
+                                                <div className="flex flex-col">
+                                                    <span className={`font-semibold ${!isActivated ? 'text-slate-400' : 'text-slate-200'}`}>Backup Dados</span>
+                                                    <span className="text-[10px] text-slate-500 font-medium">{!isActivated ? 'Bloqueado (Premium)' : 'Salvar no dispositivo'}</span>
+                                                </div>
+                                                {!isActivated && <Lock size={14} className="ml-auto text-orange-500"/>}
+                                            </button>
+
+                                            <button onClick={triggerImport} className={`flex items-center gap-4 px-5 py-3.5 text-sm transition text-left group ${!isActivated ? 'opacity-70 hover:opacity-100' : 'hover:bg-slate-800'}`}>
+                                                <div className={`p-2 rounded-lg ${!isActivated ? 'bg-slate-800 text-slate-500' : 'bg-orange-900/30 text-orange-400 group-hover:bg-orange-900/50 group-hover:scale-110 transition'}`}>
+                                                    <Upload size={18} />
+                                                </div>
+                                                <div className="flex flex-col">
+                                                    <span className={`font-semibold ${!isActivated ? 'text-slate-400' : 'text-slate-200'}`}>Restaurar</span>
+                                                    <span className="text-[10px] text-slate-500 font-medium">{!isActivated ? 'Bloqueado (Premium)' : 'Carregar backup'}</span>
+                                                </div>
+                                                {!isActivated && <Lock size={14} className="ml-auto text-orange-500"/>}
+                                            </button>
+
+                                            <div className="h-px bg-slate-800 mx-5 my-1"></div>
+
+                                            <button onClick={handleOpenMetas} className="flex items-center gap-4 px-5 py-3.5 text-sm text-slate-300 hover:bg-slate-800 transition text-left group">
+                                                <div className="p-2 rounded-lg bg-purple-900/30 text-purple-400 group-hover:bg-purple-900/50 group-hover:scale-110 transition"><Info size={18}/></div>
+                                                <span className="font-medium">Metas SBD</span>
+                                            </button>
+
+                                            {/* NOVO BOTÃO DE PRIVACIDADE NO MENU */}
+                                            <button onClick={() => { setShowPrivacy(true); setShowSettingsMenu(false); }} className="flex items-center gap-4 px-5 py-3.5 text-sm text-slate-300 hover:bg-slate-800 transition text-left group">
+                                                <div className="p-2 rounded-lg bg-slate-800 text-slate-400 group-hover:bg-slate-700 group-hover:text-white transition"><ShieldCheck size={18}/></div>
+                                                <span className="font-medium">Privacidade</span>
+                                            </button>
+                                        </div>
+                                        <div className="bg-slate-950 p-4 border-t border-slate-800 text-center">
+                                            <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Status da Licença</p>
+                                            <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold mt-2 ${isActivated ? 'bg-emerald-900/30 text-emerald-400 border border-emerald-900/50' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
+                                                {isActivated ? <Check size={10} /> : <Lock size={10} />}
+                                                {isActivated ? 'PREMIUM ATIVO' : 'MODO GRATUITO'}
+                                            </div>
+                                            <p className="text-[10px] text-slate-600 mt-2 font-mono">ID: {deviceId}</p>
+                                            {!isActivated && (<button onClick={() => { setViewOnly(false); setIsTrialExpired(true); setShowSettingsMenu(false); }} className="mt-2 text-[10px] text-blue-400 hover:text-blue-300 underline decoration-blue-900 decoration-wavy">Inserir Serial Key</button>)}
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+                            <input type="file" ref={fileInputRef} onChange={handleImportarBackup} className="hidden" accept=".json" />
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center mb-6 pt-2">
+                            <h1 className="text-4xl font-extrabold text-white flex items-center gap-3 drop-shadow-md tracking-tight">
+                            <Droplet className="fill-blue-400 w-8 h-8" /> NEXUS
+                            </h1>
+                            <div className="h-1 w-16 bg-blue-500 rounded-full my-2 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
+                            <p className="text-blue-200 text-sm font-medium tracking-widest uppercase opacity-90">Controle da Glicemia</p>
+                        </div>
+
+                        <div className="flex justify-between items-end mb-2 px-1">
+                            <span className="text-xs text-blue-300 uppercase font-bold tracking-wider">Seus Números</span>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-2">
+                            <div className="bg-slate-900/50 backdrop-blur-md p-3 rounded-xl text-white border border-slate-700 text-center flex flex-col items-center justify-center shadow-sm">
+                                <div className="flex items-center gap-1 mb-1">
+                                    <span className="text-xs text-slate-300 uppercase">Média</span>
+                                    <InfoTooltip text="Média geral. Meta ideal (SBD/ADA) para maioria dos adultos: < 154 mg/dL." />
+                                </div>
+                                <span className="text-2xl font-bold">{estatisticasDashboard.media}</span>
+                                <span className="text-[9px] text-slate-400 font-medium bg-slate-800 px-2 py-0.5 rounded-full mt-1">Meta: &lt; 154</span>
+                            </div>
+                            <div className="bg-slate-900/50 backdrop-blur-md p-3 rounded-xl text-white border border-slate-700 text-center flex flex-col items-center justify-center shadow-sm"><div className="flex items-center gap-1 mb-1"><span className="text-xs text-slate-300 uppercase">HbA1c</span><InfoTooltip text="Sua 'nota' trimestral. Mostra a média da glicose nos últimos 3 meses. Meta geral: abaixo de 7%." /></div><span className="text-2xl font-bold">{estatisticasDashboard.a1c}%</span></div>
+                            <div className="bg-slate-900/50 backdrop-blur-md p-3 rounded-xl text-white border border-slate-700 text-center flex flex-col items-center justify-center shadow-sm"><div className="flex items-center gap-1 mb-1"><span className="text-xs text-slate-300 uppercase">Desvio</span><InfoTooltip text="Indica o quanto oscila. Quanto menor, menos 'montanha-russa' e mais segura está sua glicose." /></div><span className={`text-2xl font-bold ${estatisticasDashboard.dp > 50 ? 'text-red-400' : 'text-white'}`}>{estatisticasDashboard.dp}</span></div>
+                            <div className="bg-slate-900/50 backdrop-blur-md p-3 rounded-xl text-white border border-slate-700 text-center flex flex-col items-center justify-center shadow-sm"><div className="flex items-center gap-1 mb-1"><span className="text-xs text-slate-300 uppercase">Nº</span></div><span className="text-2xl font-bold">{estatisticasDashboard.total}</span></div>
+                        </div>
+                        
+                        {estatisticasDashboard.total > 0 && (
+                            <div className="mt-4">
+                                <div className="flex justify-between text-xs text-slate-300 mb-1 px-1 items-center">
+                                    <span>Baixa ({estatisticasDashboard.tir.hipo}%)</span>
+                                    <span className="font-bold text-white flex items-center gap-1 bg-slate-800 border border-slate-700 px-3 py-1 rounded-full text-xs">T.I.R (No Alvo): {estatisticasDashboard.tir.normal}% {estatisticasDashboard.tir.normal >= 70 && <CheckCircle size={12} className="text-emerald-400"/>}<InfoTooltip text="Tempo no Alvo: % do dia que sua glicose ficou perfeita (70-180). Tente manter acima de 70%." /></span>
+                                    <span>Alta ({estatisticasDashboard.tir.hiper}%)</span>
+                                </div>
+                                <div className="w-full h-3 bg-slate-900 rounded-full overflow-hidden flex shadow-inner border border-slate-800">
+                                    <div style={{width: `${estatisticasDashboard.tir.hipo}%`}} className="bg-red-500 h-full"></div>
+                                    <div style={{width: `${estatisticasDashboard.tir.normal}%`}} className="bg-emerald-500 h-full"></div>
+                                    <div style={{width: `${estatisticasDashboard.tir.hiper}%`}} className="bg-yellow-500 h-full"></div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* --- CORPO (CARTÃO BRANCO) --- */}
+                {/* Z-10 garante que fique ACIMA do fundo azul (Z-0) mas ABAIXO do menu (Z-50) */}
+                <div className="w-full max-w-2xl mx-auto px-4 -mt-8 relative z-10">
+                    <div className="bg-slate-900 rounded-2xl shadow-sm p-4 sm:p-6 mb-6 border border-slate-800">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+                        <div className="flex justify-between items-center w-full sm:w-auto">
+                            <h2 className="font-semibold text-slate-200 flex items-center gap-2"><Activity size={20} className="text-blue-500"/> Evolução</h2>
+                        </div>
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                            <select className="bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700 outline-none font-medium flex-1 sm:flex-none focus:border-blue-500 transition" value={filtroPeriodo} onChange={(e) => setFiltroPeriodo(e.target.value)}>
+                                <option value="dia">Hoje</option><option value="7dias">7 Dias</option><option value="mes">Mês</option><option value="ano">Ano</option>
+                            </select>
+                            {filtroPeriodo === 'mes' && (
+                            <div className="flex items-center justify-between bg-slate-800 rounded-lg p-1 border border-slate-700">
+                                <button onClick={() => mudarMes(-1)} className="p-1 hover:bg-slate-700 rounded text-blue-400"><ChevronLeft size={20} /></button>
+                                <span className="text-sm font-bold text-slate-200 capitalize px-2">{nomeMesAtual}</span>
+                                <button onClick={() => mudarMes(1)} className="p-1 hover:bg-slate-700 rounded text-blue-400"><ChevronRight size={20} /></button>
+                            </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="h-64 sm:h-80 w-full text-xs">
+                        {dadosGrafico.length > 0 ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                            <LineChart data={dadosGrafico} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#334155" />
+                            <XAxis dataKey={filtroPeriodo === 'dia' ? "horaFormatada" : "dataFormatada"} tick={{fill: '#94a3b8', fontSize: 12}} axisLine={false} tickLine={false} minTickGap={30} interval="preserveStartEnd" />
+                            <YAxis tick={{fill: '#94a3b8', fontSize: 12}} axisLine={false} tickLine={false} domain={[0, 'auto']} />
+                            <Tooltip cursor={{ stroke: '#60a5fa', strokeWidth: 1 }} content={({ active, payload }) => { if (active && payload && payload.length) { const data = payload[0].payload; const status = getStatusGlicemia(data.valor, data.momento); return ( <div className="bg-slate-800 p-3 border border-slate-700 shadow-xl rounded-xl text-sm text-white"> <p className="font-bold text-xl mb-1">{data.valor} <span className="text-xs font-normal text-slate-400">mg/dL</span></p> <p className="text-slate-400 text-xs mb-2">{data.horaFormatada}</p> <p className={`font-semibold px-2 py-1 rounded text-center text-xs ${status === 'hipo' ? 'bg-red-900/50 text-red-300' : status === 'hiper' ? 'bg-yellow-900/50 text-yellow-300' : 'bg-emerald-900/50 text-emerald-300'}`}> {status === 'hipo' ? 'Hipoglicemia' : status === 'hiper' ? 'Hiperglicemia' : 'Normal'} </p> </div> ); } return null; }} />
+                            <ReferenceArea y1={70} y2={180} fill="#10b981" fillOpacity={0.05} />
+                            <ReferenceLine y={70} stroke="#ef4444" strokeDasharray="3 3" strokeOpacity={0.4} />
+                            <ReferenceLine y={180} stroke="#f59e0b" strokeDasharray="3 3" strokeOpacity={0.4} />
+                            <Line type="monotone" dataKey="valor" stroke="#3b82f6" strokeWidth={3} activeDot={{ r: 8, onClick: (e, payload) => setRegistroSelecionado(payload.payload) }} dot={(props) => <circle key={props.key} cx={props.cx} cy={props.cy} r={5} fill={getCorGlicemia(props.payload.valor, props.payload.momento)} stroke="#fff" strokeWidth={2} className="cursor-pointer hover:scale-150 transition-transform" onClick={() => setRegistroSelecionado(props.payload)} />} />
+                            </LineChart>
+                        </ResponsiveContainer>
+                        ) : (
+                        <div className="h-full flex flex-col items-center justify-center text-slate-400 bg-slate-950/50 rounded-lg border border-dashed border-slate-800"><Activity size={40} className="mb-2 opacity-30"/><p>Sem dados neste período</p></div>
+                        )}
+                    </div>
+                    <p className="text-center text-xs text-slate-500 mt-4">Toque nos pontos do gráfico para detalhes.</p>
+                    </div>
+
+                    <div className="mb-8">
+                    <h2 className="font-semibold text-slate-300 mb-3 px-1 flex justify-between items-center"><span>Histórico Detalhado</span><span className="text-xs font-normal text-slate-400 bg-slate-900 border border-slate-800 px-3 py-1 rounded-full">{dadosFiltrados.length} registros</span></h2>
+                    <div className="space-y-3">
+                        {dadosFiltrados.length === 0 && <div className="text-center py-12 text-slate-500 bg-slate-900 rounded-xl border border-slate-800"><p>Nenhum registro encontrado.</p></div>}
+                        {[...dadosFiltrados].sort((a,b) => new Date(b.data) - new Date(a.data)).map((reg) => (
+                        <div key={reg.id} onClick={() => setRegistroSelecionado(reg)} className="bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-800 flex justify-between items-center group cursor-pointer hover:bg-slate-800 transition hover:border-slate-700">
+                            <div className="flex items-center gap-4">
+                            <div className="w-14 h-14 rounded-full flex flex-col items-center justify-center font-bold text-white shadow-sm border-4 border-slate-950" style={{ backgroundColor: getCorGlicemia(reg.valor, reg.momento) }}><span className="text-base leading-none drop-shadow-sm">{reg.valor}</span></div>
+                            <div>
+                                <div className="text-xs text-slate-400 mb-1 flex gap-2 items-center"><span className="font-medium text-slate-300 text-sm">{new Date(reg.data).toLocaleDateString('pt-BR', {day:'2-digit', month:'short'})}</span><span className="bg-slate-800 px-1.5 py-0.5 rounded text-[10px]">{new Date(reg.data).toLocaleTimeString('pt-BR', {hour: '2-digit', minute:'2-digit'})}</span></div>
+                                <div className="flex flex-col">
+                                    <div className="text-sm font-medium text-slate-200 capitalize flex items-center gap-2">{reg.momento.replace('-', ' ')}{reg.observacao && <span className="text-slate-400 text-xs font-normal truncate max-w-[120px] sm:max-w-[200px]">• {reg.observacao}</span>}</div>
+                                    {reg.tags && reg.tags.length > 0 && (<div className="flex gap-1 mt-1.5 flex-wrap">{reg.tags.map(t => <TagIcon key={t} tag={t} />)}</div>)}
+                                </div>
+                            </div>
+                            </div>
+                            <div className="flex items-center gap-1 sm:gap-2">
+                                <button 
+                                    onClick={(e) => { e.stopPropagation(); if(!isActivated) handleOpenReport(); else setShowReport(true); }}
+                                    className={`p-2 rounded-full transition ${!isActivated ? 'text-slate-600' : 'text-blue-500 hover:bg-blue-900/20'}`}
+                                    title="Ver Relatório"
+                                >
+                                    {isActivated ? <FileText size={18} /> : <Lock size={16} />}
+                                </button>
+                                {(getStatusGlicemia(reg.valor, reg.momento) !== 'normal') && <AlertTriangle size={18} className={getStatusGlicemia(reg.valor, reg.momento) === 'hipo' ? 'text-red-400' : 'text-yellow-500'} />}
+                                <button onClick={(e) => { e.stopPropagation(); preparEdicao(reg); }} className="text-slate-400 hover:text-blue-400 hover:bg-blue-900/20 p-2 rounded-full transition"><Edit2 size={18} /></button>
+                                <button onClick={(e) => { e.stopPropagation(); deletarRegistro(reg.id); }} className="text-slate-400 hover:text-red-400 hover:bg-red-900/20 p-2 rounded-full transition"><Trash2 size={18} /></button>
+                            </div>
+                        </div>
+                        ))}
+                    </div>
+                    </div>
+
+                    <div className="pb-24 pt-8 text-center px-4 relative z-20">
+                        <p className="text-[10px] text-slate-500 leading-tight font-medium uppercase tracking-wide mb-2">Aviso Legal de Direitos Autorais</p>
+                        <p className="text-[10px] text-slate-500 leading-normal text-justify max-w-xl mx-auto">© 2025 Maria Jaqueline da Silva Pereira - CNPJ: 62.323.279/0001-00. Todos os direitos reservados. Este software é protegido pelas leis de propriedade intelectual e direitos autorais internacionais.</p>
+                        
+                        <button 
+                            onClick={() => setShowPrivacy(true)} 
+                            className="cursor-pointer mt-6 flex items-center justify-center gap-2 mx-auto text-xs text-blue-500 font-bold uppercase tracking-wide hover:underline hover:text-blue-400 bg-blue-900/10 px-4 py-2 rounded-full border border-blue-900/20 relative z-20 transition hover:bg-blue-900/20"
+                        >
+                            <ShieldCheck size={14} /> Política de Privacidade e Segurança
+                        </button>
+                    </div>
+                </div>
+
+                <button onClick={() => { 
+                        if (!isActivated && isTrialExpired) {
+                            alert("🔒 RECURSO BLOQUEADO\n\nSeu período de teste expirou. Ative o Nexus para adicionar novos registros.");
+                        } else {
+                            setEditingId(null); 
+                            limparFormulario(); 
+                            setShowForm(true);
+                        }
+                    }} 
+                    className={`fixed bottom-6 right-6 text-white p-4 rounded-full shadow-2xl transition transform hover:scale-105 z-40 focus:outline-none focus:ring-4 focus:ring-blue-500 ${(!isActivated && isTrialExpired) ? 'bg-slate-700 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-500'}`}>
+                    {(!isActivated && isTrialExpired) ? <Lock size={28} /> : <PlusCircle size={28} />}
+                </button>
+
+                {registroSelecionado && (
+                    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4 backdrop-blur-md animate-in fade-in duration-200">
+                        <div className="bg-slate-900 w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-700 ring-1 ring-white/10">
+                            {(() => {
+                                const status = getStatusGlicemia(registroSelecionado.valor, registroSelecionado.momento);
+                                const info = ANALISE_CLINICA[status];
+                                const Icon = info.icon;
+                                return (
+                                    <>
+                                        <div className={`${info.bg} p-8 border-b ${info.border} text-center relative`}>
+                                            <button onClick={() => setRegistroSelecionado(null)} className="absolute top-4 right-4 text-white/60 hover:text-white bg-black/20 hover:bg-black/40 rounded-full p-2 transition"><X size={20} /></button>
+                                            <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-slate-900 shadow-xl mb-4 border-4 border-white/5"><Icon size={40} className={info.cor} /></div>
+                                            <h3 className={`text-2xl font-bold ${info.cor}`}>{info.titulo}</h3>
+                                            <p className="text-white font-bold text-3xl mt-2 tracking-tight">{registroSelecionado.valor} <span className="text-lg font-normal text-white/60">mg/dL</span></p>
+                                        </div>
+                                        <div className="bg-slate-950 border-b border-slate-800 p-4 flex gap-3 items-start">
+                                            <ShieldAlert size={20} className="text-blue-500 shrink-0 mt-0.5"/>
+                                            <p className="text-xs text-slate-400 text-justify leading-relaxed"><strong>Aviso Importante:</strong> Estas são orientações educativas baseadas na SBD. Elas <strong>NÃO</strong> substituem a avaliação do seu médico.</p>
+                                        </div>
+                                        <div className="p-6 overflow-y-auto space-y-6 bg-slate-900">
+                                            <div><h4 className="text-sm font-bold text-slate-200 uppercase tracking-wide mb-3 flex items-center gap-2"><Activity size={18} className="text-slate-400" /> O que você pode sentir</h4><p className="text-sm text-slate-300 leading-relaxed bg-slate-950 p-4 rounded-xl border border-slate-800 shadow-inner">{info.sintomas}</p></div>
+                                            <div><h4 className="text-sm font-bold text-slate-200 uppercase tracking-wide mb-3 flex items-center gap-2"><HeartPulse size={18} className="text-slate-400" /> Conduta sugerida (SBD)</h4><div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-slate-300 text-sm space-y-3 shadow-inner">{info.conduta.map((step, idx) => (<p key={idx} className="leading-snug border-b border-slate-800/50 last:border-0 pb-2 last:pb-0">{step}</p>))}</div></div>
+                                            <button onClick={() => setRegistroSelecionado(null)} className="w-full py-4 bg-slate-800 text-white rounded-xl font-bold shadow hover:bg-slate-700 transition border border-slate-700">Entendi</button>
+                                        </div>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </div>
+                )}
+
+                {showTabela && (
+                    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4 backdrop-blur-md animate-in fade-in duration-200">
+                    <div className="bg-slate-900 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-700">
+                        <div className="bg-blue-950 p-4 border-b border-blue-900 flex justify-between items-center"><h3 className="font-bold text-blue-100 flex items-center gap-2 text-lg"><Info size={20} /> Metas SBD</h3><button onClick={() => setShowTabela(false)} className="text-blue-200 hover:text-white bg-blue-900/50 hover:bg-blue-800 rounded-full p-2 transition"><X size={20} /></button></div>
+                        <div className="flex p-3 bg-slate-950 gap-2 overflow-x-auto no-scrollbar border-b border-slate-800">{[ { id: 'adultos', label: 'Adultos', icon: User }, { id: 'gestantes', label: 'Gestantes', icon: Baby }, { id: 'criancas', label: 'Crianças', icon: Users }, { id: 'idosos', label: 'Idosos', icon: HeartPulse }].map((tab) => (<button key={tab.id} onClick={() => setTabTabela(tab.id)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition whitespace-nowrap ${tabTabela === tab.id ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-900 text-slate-400 hover:bg-slate-800 border border-slate-800'}`}><tab.icon size={16} />{tab.label}</button>))}</div>
+                        <div className="p-6 overflow-y-auto bg-slate-900">
+                        {tabTabela === 'adultos' && <div className="space-y-4 animate-in fade-in slide-in-from-right-4"><div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden"><TabelaItem titulo="Jejum / Pré-prandial" meta="80 - 130 mg/dL" corMeta="text-emerald-400 bg-emerald-900/20" /><TabelaItem titulo="Pós-prandial (1-2h)" meta="< 180 mg/dL" corMeta="text-emerald-400 bg-emerald-900/20" /><TabelaItem titulo="HbA1c (Alvo Geral)" meta="< 7,0%" corMeta="text-blue-400 bg-blue-900/20" /></div><p className="text-xs text-slate-500 text-center mt-4">Fonte: Diretrizes SBD 2024/2025.</p></div>}
+                        {tabTabela === 'gestantes' && <div className="space-y-4 animate-in fade-in slide-in-from-right-4"><div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden"><TabelaItem titulo="Jejum" meta="< 95 mg/dL" corMeta="text-purple-400 bg-purple-900/20" /><TabelaItem titulo="1h Pós-prandial" meta="< 140 mg/dL" corMeta="text-purple-400 bg-purple-900/20" /><TabelaItem titulo="2h Pós-prandial" meta="< 120 mg/dL" corMeta="text-purple-400 bg-purple-900/20" /></div><p className="text-xs text-slate-500 text-center mt-4">Metas rigorosas para saúde fetal (SBD/ADA).</p></div>}
+                        {tabTabela === 'criancas' && <div className="space-y-4 animate-in fade-in slide-in-from-right-4"><div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden"><TabelaItem titulo="Pré-prandial" meta="70 - 130 mg/dL" corMeta="text-orange-400 bg-orange-900/20" /><TabelaItem titulo="Ao Dormir/Madrugada" meta="90 - 150 mg/dL" corMeta="text-orange-400 bg-orange-900/20" /><TabelaItem titulo="HbA1c (Alvo)" meta="< 7,0%" corMeta="text-blue-400 bg-blue-900/20" /></div><p className="text-xs text-slate-500 text-center mt-4">Prioridade: evitar hipoglicemia severa.</p></div>}
+                        {tabTabela === 'idosos' && <div className="space-y-4 animate-in fade-in slide-in-from-right-4"><div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden"><div className="p-3 bg-slate-900 border-b border-slate-800"><span className="text-xs font-bold text-slate-400 uppercase">Saudáveis / Robustos</span></div><TabelaItem titulo="Jejum" meta="90 - 130 mg/dL" corMeta="text-emerald-400 bg-emerald-900/20" /><TabelaItem titulo="HbA1c" meta="7,0% - 7,5%" corMeta="text-blue-400 bg-blue-900/20" /><div className="p-3 bg-slate-900 border-b border-slate-800 border-t"><span className="text-xs font-bold text-slate-400 uppercase">Frágeis / Comorbidades</span></div><TabelaItem titulo="Jejum" meta="90 - 150 mg/dL" corMeta="text-yellow-400 bg-yellow-900/20" /><TabelaItem titulo="HbA1c" meta="< 8,0%" corMeta="text-blue-400 bg-blue-900/20" /></div><p className="text-xs text-slate-500 text-center mt-4">Foco: segurança e evitar hipoglicemias.</p></div>}
+                        </div>
+                    </div>
+                    </div>
+                )}
+
+                {showForm && (
+                    <div className="fixed inset-0 bg-black/90 z-50 flex items-end sm:items-center justify-center p-4 backdrop-blur-md animate-in fade-in">
+                    <div className="bg-slate-900 w-full max-w-sm rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-10 border border-slate-700 ring-1 ring-white/10 max-h-[90vh] overflow-y-auto">
+                        <div className="flex justify-between items-center mb-6"><h3 className="text-xl font-bold text-white">{editingId ? 'Editar Registro' : 'Novo Registro'}</h3><button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-white bg-slate-800 p-2 rounded-full transition"><X size={20}/></button></div>
+                        <form onSubmit={salvarRegistro} className="space-y-6">
+                        <div><label className="block text-sm font-bold text-slate-300 mb-2 pl-1">Valor da Glicemia</label><input type="number" className="w-full text-6xl font-bold text-center text-blue-400 border-2 border-slate-700 rounded-2xl bg-slate-950 outline-none py-6 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition placeholder-slate-700" placeholder="000" value={valor} onChange={(e) => setValor(e.target.value)} autoFocus required /></div>
+                        
+                        <div className="grid grid-cols-2 gap-4">
+                            <div className="col-span-2">
+                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-2 pl-1">Momento</label>
+                                <div className="relative"><select className="w-full p-4 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition appearance-none text-sm font-medium" value={momento} onChange={(e) => setMomento(e.target.value)}><option value="jejum">☕ Jejum</option><option value="pos-cafe">🥐 Pós-café</option><option value="pre-almoco">🍽️ Pré-almoço</option><option value="pos-almoco">🍝 Pós-almoço</option><option value="pre-jantar">🍲 Pré-jantar</option><option value="pos-jantar">🌙 Pós-jantar</option><option value="dormir">🛏️ Ao dormir</option><option value="madrugada">🌑 Madrugada</option></select><div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400"><ChevronRight size={16} className="rotate-90"/></div></div>
+                            </div>
+                            
+                            <div>
+                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-2 pl-1">Data</label>
+                                <div className="relative">
+                                    <input 
+                                        type="date" 
+                                        className="w-full p-4 pr-10 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-sm font-bold focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition appearance-none relative z-10 bg-transparent" 
+                                        style={{ colorScheme: 'light' }}
+                                        value={dataHora ? dataHora.split('T')[0] : ''} 
+                                        onChange={(e) => {
+                                            const date = e.target.value;
+                                            const time = dataHora ? dataHora.split('T')[1] : '00:00';
+                                            setDataHora(`${date}T${time}`);
+                                        }} 
+                                        required 
+                                    />
+                                    <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 text-white pointer-events-none z-0" size={18} />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-2 pl-1">Hora</label>
+                                <div className="relative">
+                                    <input 
+                                        type="time" 
+                                        className="w-full p-4 pr-10 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-sm font-bold focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition appearance-none relative z-10 bg-transparent" 
+                                        style={{ colorScheme: 'light' }}
+                                        value={dataHora ? dataHora.split('T')[1].slice(0, 5) : ''} 
+                                        onChange={(e) => {
+                                            const time = e.target.value;
+                                            const date = dataHora ? dataHora.split('T')[0] : new Date().toISOString().split('T')[0];
+                                            setDataHora(`${date}T${time}`);
+                                        }} 
+                                        required 
+                                    />
+                                    <Clock className="absolute right-3 top-1/2 -translate-y-1/2 text-white pointer-events-none z-0" size={18} />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50"><label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">Contexto (Opcional)</label><div className="flex flex-wrap gap-2">{[{ id: 'insulin', label: 'Insulina', icon: Syringe, color: 'text-blue-300 bg-blue-900/40 border-blue-700' }, { id: 'meds', label: 'Remédio', icon: Pill, color: 'text-emerald-300 bg-emerald-900/40 border-emerald-700' }, { id: 'carb', label: 'Doce/Carbo', icon: Candy, color: 'text-orange-300 bg-orange-900/40 border-orange-700' }, { id: 'fat', label: 'Gordura/Pizza', icon: Pizza, color: 'text-yellow-300 bg-yellow-900/40 border-yellow-700' }, { id: 'healthy', label: 'Saudável', icon: Apple, color: 'text-green-300 bg-green-900/40 border-green-700' }, { id: 'exercise', label: 'Treino', icon: Dumbbell, color: 'text-purple-300 bg-purple-900/40 border-purple-700' }, { id: 'stress', label: 'Estresse', icon: Zap, color: 'text-yellow-300 bg-yellow-900/40 border-yellow-700' }, { id: 'alcohol', label: 'Álcool', icon: Wine, color: 'text-pink-300 bg-pink-900/40 border-pink-700' }, { id: 'fever', label: 'Febre', icon: Thermometer, color: 'text-red-300 bg-red-900/40 border-red-700' }, { id: 'stomach', label: 'Vômito', icon: Frown, color: 'text-indigo-300 bg-indigo-900/40 border-indigo-700' }, { id: 'sleep', label: 'Sono Ruim', icon: Moon, color: 'text-sky-300 bg-sky-900/40 border-sky-700' }, { id: 'cycle', label: 'Ciclo/TPM', icon: Flower2, color: 'text-pink-200 bg-pink-900/40 border-pink-700' }].map(tag => (<button key={tag.id} type="button" onClick={() => toggleTag(tag.id)} className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-bold transition-all ${tags.includes(tag.id) ? tag.color + ' ring-1 ring-offset-1 ring-blue-500 shadow-md scale-105' : 'bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700 hover:text-slate-200'}`}><tag.icon size={14} />{tag.label}</button>))}</div></div>
+                        <input type="text" placeholder="Observação (ex: almoço pesado)..." className="w-full p-4 bg-slate-800 text-white rounded-xl border border-slate-700 outline-none text-base placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition" value={observacao} onChange={(e) => setObservacao(e.target.value)} />
+                        <button type="submit" className="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-lg hover:bg-blue-700 hover:shadow-blue-900/20 active:scale-[0.98] transition mt-2 text-lg flex items-center justify-center gap-2"><CheckCircle size={24} />{editingId ? 'Atualizar Registro' : 'Salvar Registro'}</button>
+                        </form>
+                    </div>
+                    </div>
+                )}
+            </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
